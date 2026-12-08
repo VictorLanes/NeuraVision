@@ -1,0 +1,82 @@
+name: NeuraVision Desktop (Windows)
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Versão
+        shell: bash
+        run: |
+          V=$(python -c "import neuravision; print(neuravision.APP_VERSION)")
+          echo "APP_VERSION=$V" >> $GITHUB_ENV
+          echo "SHORT_VERSION=${V%.*}" >> $GITHUB_ENV
+
+      - name: Gerar executável (PyInstaller)
+        run: pyinstaller --noconfirm neuravision.spec
+
+      - name: Autoteste do executável
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\NeuraVision\NeuraVision.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Autoteste falhou: $($p.ExitCode)" }
+          Write-Host "Autoteste OK"
+
+      - name: Pacote ZIP (versão completa)
+        shell: pwsh
+        run: |
+          Copy-Item MANUAL.md "dist\NeuraVision\Manual NeuraVision.txt"
+          Compress-Archive -Path dist\NeuraVision -DestinationPath "dist\NeuraVision_${env:SHORT_VERSION}_Completa.zip" -Force
+
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+            $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          iscc /DAppVersion=$env:APP_VERSION installer.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeuraVision-Desktop-${{ env.APP_VERSION }}
+          path: |
+            desktop/dist/NeuraVision_Setup_*.exe
+            desktop/dist/NeuraVision_*_Completa.zip
+
+      - name: Publicar na página de Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-v${{ env.APP_VERSION }}
+          name: NeuraVision Desktop ${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            NeuraVision VMS para Windows 10/11 (64 bits).
+            - **NeuraVision_Setup_${{ env.APP_VERSION }}.exe** — instalador (recomendado)
+            - **NeuraVision_${{ env.SHORT_VERSION }}_Completa.zip** — versão portátil (descompacte e abra NeuraVision.exe)
+          files: |
+            desktop/dist/NeuraVision_Setup_*.exe
+            desktop/dist/NeuraVision_*_Completa.zip
